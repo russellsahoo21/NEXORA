@@ -1,0 +1,29 @@
+services:
+  nexora:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4317
+    ports:
+      - "127.0.0.1:${PORT:-4317}:4317"
+    volumes:
+      - store:/opt/nexora/data
+      - backups:/opt/nexora/backups
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{host:new URL(process.env.ORIGIN).host}}).then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  store:
+  backups:

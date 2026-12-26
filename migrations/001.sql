@@ -1,0 +1,10 @@
+CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE sessions(hash TEXT PRIMARY KEY, user TEXT REFERENCES users ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE TABLE companies(id TEXT PRIMARY KEY, state TEXT NOT NULL);
+CREATE TABLE members(company TEXT REFERENCES companies ON DELETE CASCADE, user TEXT REFERENCES users ON DELETE CASCADE, role TEXT CHECK(role IN ('owner','operator','viewer')), PRIMARY KEY(company,user));
+CREATE INDEX membership ON members(user);
+CREATE TABLE vault(company TEXT REFERENCES companies, id TEXT, ciphertext TEXT NOT NULL, PRIMARY KEY(company,id));
+CREATE TABLE blobs(id TEXT PRIMARY KEY,company TEXT REFERENCES companies, content BLOB NOT NULL, expires INTEGER);
+CREATE TABLE audit(seq INTEGER PRIMARY KEY,company TEXT REFERENCES companies,actor TEXT,event TEXT,detail TEXT,time INTEGER);
+CREATE INDEX history ON audit(company,seq DESC);
+CREATE TABLE vectors(company TEXT, id TEXT, chunk INTEGER, content TEXT, embedding TEXT, PRIMARY KEY(company,id,chunk));

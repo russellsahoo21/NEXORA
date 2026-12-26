@@ -1,3 +1,4 @@
+import { speakers } from '../shared/speakers.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
@@ -44,6 +45,10 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
     if (sys.includes('Produce a complete')) text = html
     if (sys.includes('Summarize the meeting')) text = JSON.stringify({ summary: 'Fixture minutes', decisions: ['Proceed'], actions: [{ name: 'Review', agent: manager.id }] })
     if (input.task?.name === 'Integration' && !input.toolOutput) text = JSON.stringify({ tool: 'lookup', args: { query: 'hello' } })
+    if (input.task?.name === 'Update page') {
+      text = input.website.replace('Orchard', 'Garden')
+      if (input.task.revision) await wait(500)
+    }
     if (input.task?.name === 'Wait') await wait(950)
     res.setHeader('Content-Type', 'text/event-stream')
     res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n')
@@ -165,7 +170,8 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
   assert(seen.every(x => x.notes.length === 1 && x.notes[0].title === 'Site'))
   await cmd('meeting', { mode: 'end' }, room)
   await until(c => c.messages.at(-1)?.actions?.length)
-  await cmd('delegate', { agent: members[0] }, room)
+  const planId = await cmd('delegate', { agent: members[0] }, room)
+  assert.equal(await cmd('delegate', { agent: members[0], end: true }, room), planId)
   c = await until(c => c.tasks.length === 4)
   assert.equal(c.tasks[1].status, 'Approval')
   await cmd('decision', true, c.jobs.find(j => j.status === 'Approval').id)
@@ -181,6 +187,7 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
       const page = await b.newPage()
       await page.context().addCookies([{ name: 'nexora', value: cookie.split('=')[1], url: origin }])
       await page.goto(origin)
+      await page.getByRole('button', { name: 'Skip tutorial' }).click()
       await page.getByRole('button', { name: 'Projects', exact: true }).click()
       await page.getByRole('heading', { name: 'Site', exact: true }).click()
       await page.getByRole('button', { name: 'Preview', exact: true }).click()
@@ -211,6 +218,20 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
     due: '',
     scheduled
   })
+  const update = await task('Update page')
+  await cmd('run', null, update)
+  c = await until(c => c.tasks.at(-1).status === 'Review')
+  const version = c.files.at(-1)
+  assert.equal(version.name, 'index.html')
+  assert.equal(version.task, update)
+  assert.equal(await api('preview?id=' + version.id), html.replace('<h1>', '<h2>').replace('Orchard', 'Garden'))
+  assert.equal(await api('preview?id=' + file.id), html)
+  await cmd('revise', 'Retain previous edits', update)
+  await until(c => c.jobs.at(-1).tokens)
+  const newer = await cmd('file', html, project)
+  c = await until(c => c.tasks.at(-1).status === 'Failed')
+  assert.match(c.jobs.at(-1).error, /newer version/)
+  assert.equal(c.files.at(-1).id, newer)
   const integration = await task('Integration')
   await cmd('run', null, integration)
   c = await until(c => c.requests.length === 1)
@@ -220,6 +241,17 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
   assert.equal(toolCalls, 1)
   assert.equal(seen.at(-1).toolOutput, 'approved tool result')
   await cmd('approveTool', true, c.requests[0].id, 400)
+  const dm = await cmd('room', { kind: 'direct', name: 'Manager', members: [members[0]], project: '', dept: '', agenda: '', scheduled: 0 })
+  const request = { room: dm, text: 'Draft the plan', thread: '', file: '', targets: [members[0]] }
+  await cmd('assignChat', { ...request, assign: { project, share: false } }, undefined, 400)
+  await cmd('assignChat', { ...request, targets: [members[2]], assign: { project, share: true } }, undefined, 400)
+  await cmd('message', request)
+  const proposal = (await until(c => c.messages.at(-1)?.room === dm && c.messages.at(-1).agent)).messages.at(-1)
+  await cmd('planMessage', { project, share: false }, proposal.id, 400)
+  const linked = await cmd('planMessage', { project, share: true }, proposal.id)
+  assert.equal(await cmd('planMessage', { project, share: true }, proposal.id), linked)
+  c = await until(c => c.tasks.filter(t => t.parent === linked).length === 3)
+  assert.equal(c.tasks.find(t => t.id === linked).description, proposal.text)
   const w = await task('Wait')
   await cmd('run', null, w)
   await until(c => c.jobs.at(-1)?.tokens > 0)
@@ -252,4 +284,18 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
   await start()
   assert.equal((await state()).tasks.at(-1).name, 'Exceeds budget')
   assert.equal((await api('models', { id: provider })).models[0], 'fixture')
+})
+
+test('meeting replies stay targeted unless the user explicitly invites others', () => {
+  const people = ['Bot 1', 'Manager Bot 1', 'UI Bot 1', 'UI Bot'].map((name, i) =>
+    ({ name, id: String(i), tools: i === 1 ? ['delegate'] : [], active: true }))
+  const reply = (text, selected) => speakers(people, text, 'meeting', selected).map(a => a.name)
+  assert.deepEqual(reply('Any updates?'), ['Manager Bot 1'])
+  assert.deepEqual(reply('Hey manager, can you check with Bot 1?', '2'), ['Manager Bot 1'])
+  assert.deepEqual(reply('Any updates?', '0'), ['Bot 1'])
+  assert.deepEqual(reply('UI Bot 1, what next?'), ['UI Bot 1'])
+  assert.deepEqual(reply('@UI Bot 1 check with @Manager Bot 1'), ['Manager Bot 1', 'UI Bot 1'])
+  people[1].muted = true
+  assert.deepEqual(reply('@Manager Bot 1'), [])
+  assert.equal(reply('@all updates?').length, 3)
 })

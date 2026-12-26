@@ -1,0 +1,58 @@
+.app.tour-shell{display:block;min-height:100dvh;background:var(--bg)}
+.tutorial{max-width:1160px;width:91%;margin:auto;padding:clamp(16px,4vh,46px) 0}
+.tutorial .brand{margin:0}
+.tour-content{margin:clamp(24px,8vh,88px) auto 0;max-width:1020px}
+.tour-content nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:20px}
+.tour-content nav button{gap:10px;border:none;background:none;border-radius:0;border-bottom:2px solid var(--line);color:var(--muted);padding:12px}
+.tour-content nav button[aria-current],.tour-content nav button:hover{color:var(--purple);border-color:currentColor}
+.tour-content nav span{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--lift)}
+.tour-content nav [aria-current] span{background:var(--tint)}
+.tour-content section{display:grid;grid-template-columns:42% 1fr;overflow:hidden;background:var(--panel);border:1px solid var(--line);border-radius:20px}
+.tour-content img{height:100%;width:100%;min-height:0;object-fit:cover;object-position:65% center}
+.tour-copy{padding:clamp(26px,4vw,56px);display:flex;flex-direction:column;min-height:485px;gap:15px}
+.tour-copy h1{font-size:clamp(26px,2.5vw,36px);outline:none;line-height:1.15;text-wrap:balance}
+.tour-copy small{font-weight:650;color:var(--purple)}
+.tour-copy ol{padding:0 0 0 20px;margin:0}
+.tour-copy li{padding-left:4px;margin-bottom:9px}
+.tour-copy li::marker{color:var(--purple);font-weight:650}
+.tour-hint{font-size:13px}
+.tour-copy .row{margin-top:auto;padding-top:12px}
+.tour-copy .primary{margin-left:auto}
+.project-view{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.project-view .project-path button{padding:0;font-size:13px}
+.project-path .row{gap:18px}
+.project-title>div:first-child{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+.project-title h1{font-size:clamp(26px,2.4vw,36px)}
+.project-title p{margin-top:5px;white-space:pre-wrap}
+.project-view .project-progress{gap:12px;font-size:13px}
+.project-progress progress{width:clamp(84px,12vw,170px);height:8px;accent-color:var(--ok)}
+.project-progress button.plain{padding:0;color:var(--purple)}
+.project-view>.tabs{width:100%;border:none;border-radius:0;background:transparent;border-bottom:1px solid var(--line);padding:0;gap:20px}
+.project-view>.tabs button{padding:10px 3px;border-radius:0;border-bottom:2px solid transparent}
+.project-view>.tabs button.on{background:none;border-color:var(--purple);color:var(--purple)}
+.project-view .board.single section{border-top:1px solid var(--line);padding:0 18px}
+.board.single h3{justify-content:flex-start;gap:8px;margin:16px 0}
+.board.single .card{margin:0;border:0;border-radius:0;border-top:1px solid var(--line);flex-direction:row;align-items:center;background:transparent;padding:16px 0;gap:15px;flex-wrap:wrap}
+.board.single .card:hover strong{color:var(--purple)}
+.board.single .card strong{flex:1 1 180px}
+.board.single .card .Done{display:none}
+.board.single .card .work-link{font-size:12px}
+@media(max-width:760px){
+.tour-content{margin-top:12px}
+.tour-content nav{gap:4px;margin-bottom:12px}
+.tour-content nav button{font-size:11px;gap:4px;flex-direction:column;padding:6px 0}
+.tour-content section{display:block;border-radius:14px}
+.tour-content img{height:clamp(90px,18dvh,180px);display:block;object-position:60% 41%}
+.tour-copy{padding:20px;min-height:0;gap:10px;font-size:13px}
+.tour-copy h1{font-size:24px}
+.tour-hint{font-size:12px}
+.tour-copy .row{padding-top:4px}
+.project-view .row{gap:8px}
+.project-view .project-path button{font-size:12px}
+.project-view>.tabs{gap:12px}
+.project-view>.tabs button{font-size:12px;padding:9px 1px}
+.project-title .row button{padding:8px;font-size:12px}
+.board.single .card{gap:8px}
+.board.single .card strong{flex-basis:100%}
+.board.single .card .row{margin-left:auto}
+}

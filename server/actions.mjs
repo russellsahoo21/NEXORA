@@ -152,7 +152,7 @@ export function action(c, user, role, { op, id, data }) {
       f.checks = inspect(html); c.files.push(f); p.approved = ''
       log('Website version saved', p.name); return f.id
     }
-    case 'message': {
+    case 'assignChat': case 'message': {
       const m = schema.message.parse(data), r = find(c.rooms, m.room)
       if (!m.text && !m.file) fail('Empty message')
       if (r.ended || r.kind === 'meeting' && !r.started) fail('Meeting is not active')
@@ -160,7 +160,10 @@ export function action(c, user, role, { op, id, data }) {
       if (m.thread && find(c.messages, m.thread).room !== r.id) fail('Invalid thread')
       if (r.kind === 'meeting') cancel(c, j => j.room === r.id)
       const msg = item({ ...m, author: user.name, user: user.id }); c.messages.push(msg)
-      if (m.targets.length) turns(c, r, m.targets, m.thread)
+      if (op === 'assignChat') {
+        if (m.targets.length !== 1 || m.file) fail('Send a text request to one manager')
+        assignMessage(c, r, msg, m.targets[0], data.assign, log)
+      } else if (m.targets.length) turns(c, r, m.targets, m.thread)
       log('Message sent', r.name); return msg.id
     }
     case 'meeting': {
@@ -179,24 +182,56 @@ export function action(c, user, role, { op, id, data }) {
       }
       log('Meeting ' + mode, r.name); break
     }
+    case 'planMessage': {
+      const msg = lookup('messages'), r = find(c.rooms, msg.room)
+      if (msg.plan) return msg.plan
+      if (!msg.agent) fail('Choose a manager reply')
+      return assignMessage(c, r, msg, msg.agent, data, log)
+    }
+    case 'planProject': {
+      const p = lookup('projects'), a = find(c.agents, data.agent)
+      if (c.tasks.some(t => t.project === id)) fail('This project already has tasks')
+      if (!a.active || !p.brief.trim()) fail('Choose an active manager and provide a project brief')
+      return plan(c, p, a, p.name, p.brief, log)
+    }
     case 'delegate': {
-      const r = lookup('rooms'), a = find(c.agents, data.agent), p = find(c.projects, r.project)
-      if (!r.members.includes(a.id)) fail('Choose a participant')
+      const r = lookup('rooms'), a = find(c.agents, data.agent), p = find(c.projects, r.project || data.project)
+      if (r.kind !== 'meeting') fail('Choose a meeting')
+      if (r.plan) return r.plan
+      if (r.members.some(i => !p.members.includes(i))) fail('Choose a project that includes all participants')
+      if (!r.project && data.share !== true) fail('Confirm sharing this transcript with the project')
+      if (!r.members.includes(a.id) || !a.active || r.muted.includes(a.id)) fail('Choose an available participant')
+      if (!c.messages.some(m => m.room === id && m.text.trim())) fail('Discuss the work before delegating')
       if (p.members.some(i => !r.members.includes(i)) && data.share !== true) fail('Confirm transcript sharing with project members')
-      const t = item({
-        name: 'Plan · ' + r.name,
-        kind: 'Plan',
-        description: [r.agenda, ...c.messages.filter(m => m.room === id).map(m => m.author + ': ' + m.text)].join('\n').slice(-12000),
-        agent: a.id,
-        project: p.id,
-        priority: 'High',
-        due: p.due,
-        after: [],
-        parent: '',
-        scheduled: 0
-      })
-      c.tasks.push(t); queueTask(c, t, true); log('Planning requested', p.name); return t.id
+      r.project = p.id
+      if (data.end === true && !r.ended) action(c, user, role, { op: 'meeting', id, data: { mode: 'end' } })
+      const discussion = c.messages.filter(m => m.room === id).map(m => m.author + ': ' + m.text)
+      r.plan = plan(c, p, a, r.name, [r.agenda, ...discussion].join('\n').slice(-12000), log)
+      return r.plan
     }
     default: fail('Unknown operation')
   }
+}
+
+function plan(c, p, a, title, description, log) {
+  const t = item({
+    name: ('Plan · ' + title).slice(0, 120), kind: 'Plan', description,
+    agent: a.id, project: p.id, priority: 'High', due: p.due, after: [], parent: '', scheduled: 0
+  })
+  c.tasks.push(t)
+  queueTask(c, t, true)
+  log('Planning requested', p.name)
+  return t.id
+}
+
+function assignMessage(c, r, msg, agent, data, log) {
+  const { project } = z.object({ project: z.uuid(), share: z.literal(true) }).parse(data)
+  if (r.kind === 'meeting' || !msg.text.trim()) fail('Select a chat message with instructions')
+  if (r.project && r.project !== project) fail('Choose the linked project')
+  const p = find(c.projects, project), a = find(c.agents, agent)
+  if (!a.active || !audience(c, r).includes(agent) || !a.tools.includes('delegate') || !p.members.includes(agent)) {
+    fail('Choose an active manager in this chat and project')
+  }
+  msg.plan = plan(c, p, a, r.name + ' · ' + msg.text.split('\n')[0], msg.text.slice(0, 12000), log)
+  return msg.plan
 }

@@ -1,6 +1,7 @@
+import { websiteSource } from '../shared/deliverable.mjs'
 import { all, read, mutate, item, audit, fail, find, events } from './db.mjs'
 import { generate } from './models.mjs'
-import { latest, prompt, audience, index } from './context.mjs'
+import { latest, prompt, audience, index, editsSite } from './context.mjs'
 import { putFile, body, inspect, execute, validateTool } from './tools.mjs'
 import * as schema from '../shared/schema.mjs'
 
@@ -80,6 +81,7 @@ function finish(c, j, a, raw) {
   }
   const t = find(c.tasks, j.task), p = find(c.projects, t.project)
   let result = raw
+  const site = editsSite(t, a) ? websiteSource(raw) : ''
   if (t.kind === 'Plan') {
     const plan = schema.plan.parse(JSON.parse(clean(raw))), sub = []
     for (const entry of plan.tasks) {
@@ -104,26 +106,29 @@ function finish(c, j, a, raw) {
       audit(c, a.name, 'Tool requested', r.tool)
       return
     }
-  } else if (t.kind === 'Website') {
-    const html = clean(raw)
+  }
+  if (t.kind === 'Website' || site) {
+    if (latest(c, t.project)?.id !== j.file) fail('A newer version was saved. Run again to apply changes to it.')
+    const html = site || clean(raw)
     if (!/^<!doctype html/i.test(html) || !/<\/html>$/i.test(html)) fail('Provider returned incomplete HTML')
     const f = putFile(c, { project: t.project, task: t.id, name: 'index.html', artifact: true, text: true }, html)
     f.checks = inspect(html)
-    c.files.push(f); p.approved = ''
+    c.files.push(f); p.approved = ''; t.file = f.id
     result = 'Generated index.html · ' + f.checks.tests.filter(x => x.pass).length + '/' + f.checks.tests.length + ' static checks passed.'
   } else if (t.kind === 'QA') {
     if (j.file !== latest(c, p.id)?.id) fail('Website changed during review. Run again.')
     t.checks = j.checks; t.file = j.file
-  } else if (a.tools.includes('write')) {
+  } else if (t.kind === 'Work' && a.tools.includes('write')) {
+    t.file = undefined
     c.files.push(putFile(c, { project: p.id, task: t.id, name: 'deliverable.md', artifact: true, text: true }, raw))
   }
   t.result = result
   if (a.tools.includes('memory')) {
-    const n = item({ name: t.name, scope: 'agent', target: a.id, project: t.project, body: result.slice(0, 1600) })
+    const n = item({ name: t.name, scope: 'agent', target: a.id, project: t.project, task: t.id, body: result.slice(0, 1600) })
     c.notes.push(n); index(c, n)
   }
   j.status = 'Done'
-  t.status = t.kind === 'QA' && !t.checks.pass ? 'Failed' : a.autonomy === 'Autonomous' && t.kind !== 'Website' ? 'Done' : 'Review'
+  t.status = t.kind === 'QA' && !t.checks.pass ? 'Failed' : a.autonomy === 'Autonomous' && t.kind !== 'Website' && !site ? 'Done' : 'Review'
   if (t.status === 'Failed') { j.status = 'Failed'; j.error = 'Static checks failed. Request changes to the website.' }
 }
 const cost = (input, max, p) => (input * p.input + max * p.output) / 1e6
@@ -149,6 +154,7 @@ async function runJob(cid, jid, controller) {
     }
     const p = c.providers.find(p => p.id === a.provider) ?? fail('Connect a provider for ' + a.name)
     const t = c.tasks.find(t => t.id === j.task)
+    if (editsSite(t, a)) j.file = latest(c, t.project)?.id
     if (t?.kind === 'QA') {
       const f = latest(c, t.project) ?? fail('Generate a website before QA')
       j.file = f.id; j.checks = inspect(body(cid, f.id))

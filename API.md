@@ -52,8 +52,11 @@ console.log(await res.json())
 | deleteNote, deleteRecording | record | Delete selected record |
 | room | omit | Create group, channel, direct conversation or meeting. scheduled is Unix milliseconds or 0 |
 | message | omit | room, thread, text, file, targets. Use empty strings for no thread and file, empty array for human-only post |
+| assignChat | omit | Same as message plus assign={project, share:true}. Submit text directly to one project manager for planning instead of a chat reply |
 | meeting | room | mode of start, mute, remove, interrupt or end. Include agent for participant controls |
-| delegate | meeting | agent and share. Explicit transcript sharing required when project includes nonparticipants |
+| planMessage | manager reply | Pass project and share=true to plan only this reply. Repeats return the same plan ID. |
+| planProject | project | Pass agent to delegate an empty project's brief to an active manager |
+| delegate | meeting | Pass agent and share. Set end to true to close the meeting in the same transaction. For an unlinked meeting pass project. Sharing requires explicit consent when linking or including nonparticipants. Repeats return the existing plan ID. |
 | task | omit | Create a backlog item. Empty parent, after array of prerequisites, due as ISO date or blank |
 | run | task | Queue with its schedule or rerun immediately |
 | revise | task | Revision directions as a string |

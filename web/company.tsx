@@ -1,24 +1,13 @@
 import { useState } from 'react'
-import { ArrowRight, AudioLines, Check, ChevronRight, MessageSquare, Trash2, Pencil, Clock } from 'lucide-react'
+import { ArrowRight, AudioLines, Check, ChevronRight, MessageSquare, Trash2, Pencil, Clock, Users, FolderKanban, Activity as Pulse, ClipboardCheck, CalendarDays } from 'lucide-react'
 import { tools, kinds, customProviderLabel } from '../shared/schema.mjs'
-import { useApp, Form, Field, Multi, Select, Empty, Add, Heading, Tabs, Avatar, Tag, when, active, SearchBox, api, url, money, type Agent, type Modal } from './ui'
+import { StartCall, useApp, usePageTab, Form, ConfirmButton, Portrait, ProviderIcon, Field, Multi, Select, Empty, Add, Heading, Tabs, Avatar, Tag, when, active, SearchBox, api, url, money, projectCover, type Agent, type Detail } from './ui'
+import { roles } from './roles'
 
-const roles = [
-  ['Project manager', 'Leadership', 'Planning, delegation, delivery risks', 'delegate memory'],
-  ['Developer', 'Engineering', 'Build and revise accessible, working software', 'write terminal memory'],
-  ['UI/UX designer', 'Design', 'Interaction design, visual systems, user research', 'write memory'],
-  ['QA tester', 'Quality', 'Check acceptance criteria, report reproducible issues', 'test memory'],
-  ['CEO', 'Leadership', 'Strategy, priorities and resource allocation', 'delegate memory'],
-  ['Researcher', 'Operations', 'Evidence gathering and synthesis', 'research write memory'],
-  ['Marketing specialist', 'Operations', 'Campaign planning and copywriting', 'write memory'],
-  ['Data analyst', 'Operations', 'Analyze data and communicate findings', 'write memory'],
-  ['Business strategist', 'Leadership', 'Business models, competition and risk', 'write memory'],
-  ['Custom', 'Operations', '', 'memory']
-]
 function Person({ a }: { a: Agent }) {
   const { c, open } = useApp()
   return <button className="person" onClick={() => open('Employee', a.id)}>
-    <Avatar a={a} />
+    <Avatar a={a} size={44} />
     <div><strong>{a.name}</strong><small>{a.role}</small></div>
     <Tag s={active(c, a)} />
   </button>
@@ -28,7 +17,7 @@ function Activity({ limit = 8 }: { limit?: number }) {
   return <div className="rows">
     {c.audit.slice(0, limit).map(x => <div className="line" key={x.seq}>
       <Clock />
-      <div><strong>{x.event}</strong><small>{x.actor} {x.detail && ' · ' + x.detail}</small></div>
+      <div><strong>{x.event[0].toUpperCase() + x.event.slice(1)}</strong><small>{x.actor} {x.detail && ' · ' + x.detail}</small></div>
       <small>{when(x.time)}</small>
     </div>)}
   </div>
@@ -38,60 +27,107 @@ export function Office() {
   const people = c.agents.filter(a => !dept || a.dept === dept)
   const meeting = c.rooms.filter(r => r.kind === 'meeting' && !r.ended)
   const steps = [['Connect a provider', c.providers.length, 'Providers'], ['Recruit employees', c.agents.length, 'Employees'], ['Create a project', c.projects.length, 'Projects'], ['Host a meeting', c.rooms.some(r => r.kind === 'meeting'), 'Meetings']] as const
-  return <><Heading title={c.name} desc={c.objectives || 'Your virtual office'}>
-    <button onClick={() => open('New meeting')}><AudioLines />New meeting</button>
-    <Add onClick={() => open('Recruit employee')}>Recruit</Add>
-  </Heading>
-    <div className="office">
-      <article className="scene">
-        <img src="/office.webp" alt="Virtual office illustration" />
-        {people.slice(0, 5).map((a, i) => <button className={'pin pin' + i} key={a.id} onClick={() => open('Employee', a.id)}>
-          <i className={active(c, a)} />
-          {a.name}
-        </button>)}
-      </article>
-      <article className="stack">
-        {steps.some(x => !x[1]) ? <><small>SETUP · {steps.filter(x => x[1]).length} OF 4</small><h2>Welcome, {user.name.split(' ')[0]}</h2>{steps.map(([s, done, p]) => <button key={s} className="step" onClick={() => go(p)}>
-          {done ? <Check className="green" /> : <span />}
-          {s}
-          <ChevronRight />
-        </button>)}</> : <><h2>Company pulse</h2>{[['Running', c.jobs.filter(j => j.status === 'Running').length, 'Analytics'], ['Open tasks', c.tasks.filter(t => t.status !== 'Done').length, 'Projects'], ['Awaiting review', c.tasks.filter(t => ['Review', 'Approval'].includes(t.status)).length, 'Approvals']].map(([n, k, p]) => <button key={n} className="step" onClick={() => go(p as any)}>{n}<b>{k}</b><ChevronRight /></button>)}</>}
-      </article>
-    </div>
-    <div className="grid two">
-      <article>
-        <div className="row between">
-          <h2>On the floor</h2>
-          <select aria-label="Department" value={dept} onChange={e => filter(e.target.value)}>
-            <option value="">All departments</option>
-            {c.departments.map(d => <option key={d}>{d}</option>)}
-          </select>
-        </div>
-        {people.map(a => <div key={a.id}>
-          <Person a={a} />
-          {c.jobs.filter(j => j.agent === a.id && j.status === 'Running').map(j => <small key={j.id}>
-            {c.tasks.find(t => t.id === j.task)?.name || c.rooms.find(r => r.id === j.room)?.name}
-          </small>)}
-        </div>)}
-        {!people.length && <Empty title="No employees here" action={<button onClick={() => open('Recruit employee')}>Recruit employee</button>} />}
-        <h3>Meeting rooms</h3>
-        {meeting.map(r => <button key={r.id} className="step" onClick={() => go('Meetings', r.id)}>
-          {r.name} · {r.started ? 'Live' : when(r.scheduled)}
-          <ChevronRight />
-        </button>)}
-        {!meeting.length && <p>No active meetings</p>}
-      </article>
-      <article><h2>Recent activity</h2><Activity /></article>
-    </div>
-    {c.projects.length > 0 && <article>
-      <h2>Projects</h2>
-      {c.projects.map(p => <button key={p.id} className="step" onClick={() => go('Projects', p.id)}>
-        {p.name} · {c.tasks.filter(t => t.project === p.id && t.status === 'Done').length} / {c.tasks.filter(t => t.project === p.id).length} complete <ArrowRight />
+  const setup = steps.filter(x => x[1]).length
+  const stats = [
+    ['Employees', c.agents.length, Users, 'Employees'],
+    ['Open tasks', c.tasks.filter(t => t.status !== 'Done').length, FolderKanban, 'Projects'],
+    ['Running jobs', c.jobs.filter(j => j.status === 'Running').length, Pulse, 'Analytics'],
+    ['Awaiting review', c.tasks.filter(t => ['Review', 'Approval'].includes(t.status)).length, ClipboardCheck, 'Approvals']
+  ] as const
+  return <>
+    <section className="office-view">
+      <div className="row"><CalendarDays />{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div>
+      <h1>Welcome, {user.name.split(' ')[0]}</h1>
+      <p>{c.name}{c.objectives && ' · ' + c.objectives}</p>
+      {c.role !== 'viewer' && <div className="row wrap">
+        <Add onClick={() => open('Recruit employee')}>Recruit employee</Add>
+        <button onClick={() => open('New meeting')}><AudioLines />New meeting</button>
+      </div>}
+    </section>
+    <div className="metrics">
+      {stats.map(([title, count, Icon, page]) => <button key={title} onClick={() => go(page)}>
+        <span><Icon /></span><div><small>{title}</small><strong>{count}</strong></div><ChevronRight />
       </button>)}
-    </article>}</>
+    </div>
+    {setup < steps.length && <article className="setup">
+      <div className="row between"><h2>Set up your office</h2><small>{setup} of {steps.length} complete</small></div>
+      <div className="setup-list">
+        {steps.map(([title, done, page]) => <button key={page} className={done ? 'complete' : ''} onClick={() => go(page)}>
+          <span>{done ? <Check /> : null}</span>{title}<ChevronRight />
+        </button>)}
+      </div>
+    </article>}
+    <div className={'grid two office-columns' + (c.audit.length < 5 ? ' quiet' : '')}>
+      <div className="office-stack">
+        <article>
+          <div className="row between">
+            <h2>On the floor</h2>
+            <select aria-label="Department" value={dept} onChange={e => filter(e.target.value)}>
+              <option value="">All departments</option>
+              {c.departments.map(d => <option key={d}>{d}</option>)}
+            </select>
+          </div>
+          {people.map(a => <div key={a.id}>
+            <Person a={a} />
+            {c.jobs.filter(j => j.agent === a.id && j.status === 'Running').map(j => <small key={j.id}>
+              {c.tasks.find(t => t.id === j.task)?.name || c.rooms.find(r => r.id === j.room)?.name}
+            </small>)}
+          </div>)}
+          {!people.length && (dept ? <p>No employees in this department.</p> : <div className="first-team">
+            <div className="faces">{[0, 1, 2, 3].map(i => <Portrait key={i} index={i} />)}</div>
+            <p>Choose a role for your first employee.</p>
+            <button onClick={() => go('Employees')}>Browse roles <ArrowRight /></button>
+          </div>)}
+          <div className="meeting-summary">
+            <div className="row between">
+              <h3>Meeting rooms</h3>
+              <button className="plain" onClick={() => go('Meetings')}>Meetings <ArrowRight /></button>
+            </div>
+            {meeting.map(r => <button key={r.id} className="step" onClick={() => go('Meetings', r.id)}>
+              {r.name} · {r.started ? 'Live' : when(r.scheduled)}
+              <ChevronRight />
+            </button>)}
+            {!meeting.length && <p>No active meetings</p>}
+          </div>
+        </article>
+        <article className="office-projects">
+          <div className="row between">
+            <h2>Projects</h2>
+            <button className="plain" onClick={() => go('Projects')}>All projects <ArrowRight /></button>
+          </div>
+          {c.projects.map((p, i) => {
+            const tasks = c.tasks.filter(t => t.project === p.id)
+            const complete = tasks.filter(t => t.status === 'Done').length
+            return <button key={p.id} className="step project-link" onClick={() => go('Projects', p.id)}>
+              <img alt="" src={projectCover(i)} />
+              <div>
+                <strong>{p.name}</strong>
+                <small>{complete} of {tasks.length} tasks complete</small>
+                <progress aria-label={p.name + ' tasks complete'} value={complete} max={tasks.length || 1} />
+              </div>
+              <ChevronRight />
+            </button>
+          })}
+          {!c.projects.length && <div className="first-project">
+            <img src="/workbench.webp" alt="" />
+            {c.role === 'viewer' ? <p>No projects yet.</p> :
+              <button onClick={() => open('New project')}>New project <ArrowRight /></button>}
+          </div>}
+        </article>
+      </div>
+      <article className="office-activity">
+        <div className="row between">
+          <h2>Recent activity</h2>
+          <button className="plain" onClick={() => go('Analytics')}>View all <ArrowRight /></button>
+        </div>
+        <Activity limit={24} />
+      </article>
+    </div>
+  </>
 }
 export function Employees() {
-  const { c, open } = useApp(), [tab, set] = useState('Directory')
+  const { c, open } = useApp(), [tab, set] = usePageTab('Directory')
+  const [dept, filter] = useState('')
   function tree(manager: string): React.ReactNode {
     const people = c.agents.filter(a => a.manager === manager)
     return people.length ? <ul>{people.map(a => <li key={a.id}><Person a={a} />{tree(a.id)}</li>)}</ul> : null
@@ -100,18 +136,33 @@ export function Employees() {
     <button onClick={() => open('New team')}>New team</button>
     <Add onClick={() => open('Recruit employee')}>Recruit employee</Add>
   </Heading>
-    <Tabs items={['Directory', 'Org chart', 'Teams']} value={tab} set={set} />
+    <div className="row wrap between">
+      <Tabs items={['Directory', 'Org chart', 'Teams']} value={tab} set={set} />
+      {tab === 'Directory' && !!c.agents.length && <select aria-label="Department" value={dept} onChange={e => filter(e.target.value)}>
+        <option value="">All departments</option>
+        {c.departments.map(d => <option key={d}>{d}</option>)}
+      </select>}
+    </div>
     {tab === 'Teams' ? <div className="grid two">
       {c.teams.map(t => <article key={t.id}>
         <button onClick={() => open('Edit team', t.id)}>{t.name}<Pencil /></button>
         {c.agents.filter(a => t.members.includes(a.id)).map(a => <Person a={a} key={a.id} />)}
       </article>)}
       {!c.teams.length && <Empty title="Create your first team" />}
-    </div> : !c.agents.length ? <Empty title="Who will you work with?" action={<Add onClick={() => open('Recruit employee')}>Recruit employee</Add>}>Choose a role or define your own.</Empty> : tab === 'Org chart' ? <article className="tree"><div><h3>{c.name}</h3>{tree('')}</div></article> : <div className="grid two">
-      {c.departments.map(d => c.agents.some(a => a.dept === d) && <article key={d}>
-        <h3>{d}</h3>
-        {c.agents.filter(a => a.dept === d).map(a => <Person key={a.id} a={a} />)}
-      </article>)}
+    </div> : !c.agents.length ? <>
+      <h2>Choose a starting role</h2>
+      <div className="role-picker">{roles.slice(0, -1).map(([name, , skills], i) => <button key={name} onClick={() => open('Recruit employee', undefined, { template: name })}>
+        <Portrait index={i} /><span><strong>{name}</strong><small>{skills}</small></span>
+      </button>)}</div>
+    </> : tab === 'Org chart' ? <article className="tree"><div><h3>{c.name}</h3>{tree('')}</div></article> : <div className="directory">
+      {c.agents.filter(a => !dept || a.dept === dept).map(a => <button className="profile" key={a.id} onClick={() => open('Employee', a.id)}>
+        <div className="row between"><span>{a.dept}</span><Tag s={active(c, a)} /></div>
+        <Avatar a={a} size={86} />
+        <strong>{a.name}</strong>
+        <p>{a.role}</p>
+        <small>{a.manager ? 'Reports to ' + c.agents.find(x => x.id === a.manager)?.name : 'Reports to you'}</small>
+      </button>)}
+      {dept && !c.agents.some(a => a.dept === dept) && <Empty title="No employees in this department" />}
     </div>}</>
 }
 export function Providers() {
@@ -133,21 +184,26 @@ export function Providers() {
   </Heading>
     <div className="grid two">
       {c.providers.map(p => <article className="stack" key={p.id}>
-        <div className="row between"><h2>{p.name}</h2><Tag s={p.kind === 'Custom' ? customProviderLabel : p.kind} /></div>
+        <div className="row wrap"><ProviderIcon kind={p.kind} /><h2>{p.name}</h2><Tag s={p.kind === 'Custom' ? customProviderLabel : p.kind} /></div>
         <p>{p.model} · {p.hasKey ? 'Key saved' : 'Keyless'}</p>
         <small>Input {p.input ? money(p.input) : 'unpriced'} · Output {p.output ? money(p.output) : 'unpriced'}
         </small>
         {owner && <div className="row wrap">
           <button onClick={() => check(p.id)}>Test connection</button>
           <button onClick={() => open('Edit provider', p.id)}>Edit</button>
-          <button className="icon red" title="Disconnect" onClick={() => confirm('Delete connection and key?') && act('disconnect', null, p.id)}>
+          <ConfirmButton className="icon red" title="Disconnect" question={'Delete ' + p.name + ' and its saved key?'} confirmLabel="Disconnect" action={() => act('disconnect', null, p.id)}>
             <Trash2 />
-          </button>
+          </ConfirmButton>
         </div>}
         <small>{test[p.id]}</small>
       </article>)}
     </div>
-    {!c.providers.length && <Empty title="Connect your first model">{kinds.join(' · ')}</Empty>}
+    {!c.providers.length && <article className="provider-start">
+      <h2>Connect your first model</h2>
+      <div>{kinds.map(kind => <button key={kind} disabled={!owner} onClick={() => open('Connect provider', undefined, { kind })}>
+        <ProviderIcon kind={kind} />{kind === 'Custom' ? customProviderLabel : kind}
+      </button>)}</div>
+    </article>}
     <article>
       <h2>Registered tools</h2>
       <p>Sandbox terminal · {c.config.terminal ? 'Enabled' : 'Disabled on host'}</p>
@@ -156,8 +212,10 @@ export function Providers() {
     </article></>
 }
 export function Settings() {
-  const { c, owner, act, notify } = useApp()
-  return <><Heading title="Company settings" desc="Workspace access and controls" />
+  const { c, owner, act, notify, open } = useApp()
+  return <><Heading title="Company settings" desc="Workspace access and controls">
+    <button onClick={() => open('Tutorial')}>Replay tutorial</button>
+  </Heading>
     <div className="grid two">
       <article>
         <h2>Profile</h2>
@@ -178,9 +236,9 @@ export function Settings() {
         {c.members.map(m => <div className="line" key={m.email}>
           <div>{m.name}<small>{m.email}</small></div>
           <Tag s={m.role} />
-          {owner && m.role !== 'owner' && <button className="icon" title="Remove access" onClick={() => confirm('Revoke access?') && act('removeMember', m)}>
+          {owner && m.role !== 'owner' && <ConfirmButton className="icon red" title="Remove access" question={'Revoke access for ' + m.email + '?'} confirmLabel="Remove access" action={() => act('removeMember', m)}>
             <Trash2 />
-          </button>}
+          </ConfirmButton>}
         </div>)}
         {owner && <Form label="Grant access" submit={async d => { await act('member', d); notify('Access updated') }}>
           <Field name="email" label="Registered email" type="email" required />
@@ -189,33 +247,10 @@ export function Settings() {
       </article>
     </div></>
 }
-export function Knowledge() {
-  const { c, open, act } = useApp(), [q, set] = useState(''), [matches, results] = useState<string[]>()
-  return <><Heading title="Knowledge" desc={'Shared documents and private employee memories · ' + (c.config.semantic ? 'Semantic + keyword retrieval' : 'Keyword retrieval')}>
-    <Add onClick={() => open('New memory')}>New memory</Add>
-  </Heading>
-    <div className="row">
-      <SearchBox value={q} set={s => { set(s); results(undefined) }} />
-      <button onClick={async () => results((await api(url('search', c.id), { query: q })).map((x: any) => x.id))}>Find related</button>
-    </div>
-    <div className="grid two">
-      {c.notes.filter(n => matches ? matches.includes(n.id) : (n.name + n.body).toLowerCase().includes(q.toLowerCase())).map(n => <article key={n.id}>
-        <div className="row between">
-          <Tag s={n.scope} />
-          <small>{[...c.agents, ...c.projects].find(a => a.id === n.target)?.name || n.target}</small>
-          <button className="icon" title="Edit" onClick={() => open('Edit memory', n.id)}><Pencil /></button>
-          <button className="icon" title="Delete" onClick={() => confirm('Delete this memory?') && act('deleteNote', null, n.id)}>
-            <Trash2 />
-          </button>
-        </div>
-        <h3>{n.name}</h3>
-        <p>{n.body.slice(0, 240)}</p>
-      </article>)}
-    </div>
-    {!c.notes.length && <Empty title="Give your team context">Add notes or import text and Markdown documents.</Empty>}</>
-}
+export { Knowledge } from './knowledge'
 export function Analytics() {
   const { c } = useApp(), done = c.tasks.filter(t => t.status === 'Done').length
+  const maxUsage = c.agents.reduce((max, a) => Math.max(max, a.used), 1)
   return <><Heading title="Analytics" desc="Lifetime usage · Estimates exclude unpriced tokens. Reported totals cover only calls with provider charges." />
     <div className="grid four">
       {[['Tokens', c.usage.reduce((n, u) => n + u.input + u.output, 0).toLocaleString()], ['Estimated USD', money(c.usage.reduce((n, u) => n + u.estimate, 0))], ['Provider reported', c.usage.some(u => u.reported !== null) ? money(c.usage.reduce((n, u) => n + (u.reported || 0), 0)) : 'Unavailable'], ['Tasks complete', done + ' / ' + c.tasks.length]].map(([s, n]) => <article key={s}><small>{s}</small><h2>{n}</h2></article>)}
@@ -224,16 +259,19 @@ export function Analytics() {
     <div className="grid two">
       <article>
         <h2>Employee workload</h2>
+        {!c.agents.length && <p>Recruit employees to track their workloads here.</p>}
         {c.agents.map(a => <div key={a.id} className="line">
           <Avatar a={a} />
           <div>
             <strong>{a.name}</strong>
+            <progress max={maxUsage} value={a.used} aria-label={a.name + ' token usage relative to the busiest employee'} />
             <small>
               {a.used} tokens · {c.tasks.filter(t => t.agent === a.id && t.status !== 'Done').length} open tasks</small>
           </div>
           <Tag s={active(c, a)} />
         </div>)}
         <h2>Model usage</h2>
+        {!c.usage.length && <p>Usage appears after the first model request.</p>}
         {c.usage.slice(-80).reverse().map(u => <div className="line" key={u.id}>
           <div>
             {u.provider} · {u.model}
@@ -244,6 +282,7 @@ export function Analytics() {
           <small>{money(u.reported ?? u.estimate)} {u.reported === null ? 'est.' : 'reported'}</small>
         </div>)}
         <h2>Run history</h2>
+        {!c.jobs.length && <p>No runs yet.</p>}
         {c.jobs.slice(-80).reverse().map(j => <div className="line" key={j.id}>
           <div>
             {c.agents.find(a => a.id === j.agent)?.name} · {j.kind}
@@ -252,36 +291,43 @@ export function Analytics() {
           <Tag s={j.status} />
         </div>)}
       </article>
-      <article><h2>Audit log</h2><Activity limit={300} /></article>
+      <article className="audit-panel"><h2>Audit log</h2><Activity limit={300} /></article>
     </div></>
 }
-export function Edit({ m }: { m: Modal }) {
+export function Edit({ m }: { m: Detail }) {
   const { c, act, close, open, go, notify } = useApp()
   const a = c.agents.find(a => a.id === m.id), p = c.providers.find(p => p.id === m.id), n = c.notes.find(n => n.id === m.id), t = c.teams.find(t => t.id === m.id)
-  const [role, choose] = useState(a ? roles.find(r => r[0] === a.role) || roles.at(-1)! : roles[0])
+  const [role, choose] = useState(a ? roles.find(r => r[0] === a.role) || roles.at(-1)! : roles.find(r => r[0] === m.extra?.template) || roles[0])
   const [allowed, allow] = useState<string[]>(a?.tools || role[3].split(' ')), [team, set] = useState(t?.members || [])
-  const [provider, connect] = useState(a?.provider ?? c.providers[0]?.id ?? ''), [kind, select] = useState(p?.kind || 'OpenAI'), [models, load] = useState<string[]>([])
+  const [provider, connect] = useState(a?.provider ?? c.providers[0]?.id ?? ''), [kind, select] = useState<string>(p?.kind || m.extra?.kind || 'OpenAI'), [models, load] = useState<string[]>([])
   const [checkingProvider, setCheckingProvider] = useState(false), [providerStatus, setProviderStatus] = useState('')
   const [scope, change] = useState<string>(n?.scope || 'company'), [body, write] = useState(n?.body || '')
   const [voices, voicesSet] = useState(() => window.speechSynthesis?.getVoices() || [])
   const save = async (op: string, d: any) => { await act(op, d, m.id); close(); notify('Saved') }
   if (m.name === 'Employee' && a) return <div className="stack">
-    <Person a={a} />
-    <p>{a.dept} · {a.model} · {a.autonomy}</p>
+    <div className="employee-role">
+      <Avatar a={a} size={88} />
+      <div><h2>{a.name}</h2><p>{a.role} · {a.dept}</p><Tag s={active(c, a)} /></div>
+    </div>
+    <p>{a.model} · {a.autonomy}</p>
     <p>{a.responsibilities || a.skills}</p>
     <small>{a.used} tokens · {a.tools.join(', ') || 'No tools'}</small>
     <div className="row wrap">
       <button className="primary" onClick={async () => go('Messages', await act('room', { kind: 'direct', members: [a.id], name: a.name, project: '', agenda: '', scheduled: 0, dept: '' }))}>
         <MessageSquare />
         Message</button>
-      <button onClick={() => open('New meeting', undefined, { agent: a.id })}><AudioLines />Call</button>
+      <StartCall name={'Call with ' + a.name} ids={[a.id]}><AudioLines />Call</StartCall>
       <button onClick={() => open('Edit employee', a.id)}>Edit</button>
     </div>
     <h3>Assigned work</h3>
+    {!c.tasks.some(t => t.agent === a.id) && <p>No tasks assigned.</p>}
     {c.tasks.filter(t => t.agent === a.id).map(t => <button key={t.id} onClick={() => open('Task details', t.id)}>{t.name}<Tag s={t.status} /></button>)}
   </div>
   if (m.name.includes('employee')) return <Form label={a ? 'Save employee' : 'Recruit employee'} submit={d => save('agent', { ...d, tools: allowed, role: d.role || role[0] })}>
-    {!a && <Select label="Role template" name="template" options={roles.map(r => r[0])} onChange={v => { const r = roles.find(x => x[0] === v)!; choose(r); allow(r[3].split(' ')) }} />}
+    <div className="employee-role">
+      <Portrait index={roles.indexOf(role) % 9} />
+      {a ? <h2>{a.name}</h2> : <Select label="Role template" name="template" value={role[0]} options={roles.map(r => r[0])} onChange={v => { const r = roles.find(x => x[0] === v)!; choose(r); allow(r[3].split(' ')) }} />}
+    </div>
     <div className="grid two">
       <Field label="Name" name="name" value={a?.name} required />
       <Field label="Avatar · emoji or initials" name="avatar" maxLength={10} value={a?.avatar} />
@@ -295,6 +341,7 @@ export function Edit({ m }: { m: Modal }) {
       <Field name="responsibilities" label="Responsibilities" value={a?.responsibilities || role[2]} />
     </div>
     <Field type="area" label="System instructions" name="instructions" value={a?.instructions} />
+    <h2>Model and autonomy</h2>
     <div className="grid two">
       <Select label="Provider" name="provider" options={c.providers} empty="Set up later" value={provider} onChange={connect} />
       <Field key={provider} name="model" label="Model ID" value={provider === a?.provider ? a?.model : c.providers.find(p => p.id === provider)?.model || 'unconfigured'} required />
@@ -307,6 +354,7 @@ export function Edit({ m }: { m: Modal }) {
       </label>
     </div>
     <small>Supervised asks before delegated runs. Review asks before completion. Website sign-off always stays with you.</small>
+    <h2>Permissions and limits</h2>
     <Multi label="Tool permissions" value={allowed} set={allow} options={tools} />
     <div className="grid two">
       {[['budget', 'Token budget · 0 unlimited', 0, 0], ['maxTokens', 'Output tokens / run', 4096, 256], ['timeout', 'Timeout in seconds', 120, 10], ['retries', 'Retries', 1, 0]].map(([k, l, d, min]) => <Field key={k} type="number" name={String(k)} label={String(l)} value={a?.[k as keyof Agent] ?? d} min={min} required />)}
@@ -345,18 +393,27 @@ export function Edit({ m }: { m: Modal }) {
       } finally { setCheckingProvider(false) }
     }
     return <Form label={p ? 'Save connection' : 'Connect provider'} submit={d => save('provider', { ...d, kind, endpoint: alias || d.endpoint || '' })}>
-      {!p && <Select label="Provider" name="kind" options={kinds.map(id => ({ id, name: id === 'Custom' ? customProviderLabel : id }))} value={kind} onChange={v => { select(v); load([]); setProviderStatus('') }} />}
-      {isCustom && !alias && <Field name="baseUrl" label="Base URL" type="url" maxLength={2048} value={p?.baseUrl} placeholder="https://provider.example/v1" required={Boolean(p || !c.config.endpoints.length)} />}
-      {isCustom && !p && c.config.endpoints.length > 0 && <Select name="endpoint" label="Host endpoint" options={c.config.endpoints} empty="Use Base URL" />}
+      <div className="grid two">
+        <div className="row provider-choice">
+          <ProviderIcon kind={kind} />
+          {p ? <strong>{isCustom ? customProviderLabel : kind}</strong> :
+            <Select label="Provider" name="kind" options={kinds.map(id => ({ id, name: id === 'Custom' ? customProviderLabel : id }))} value={kind} onChange={v => { select(v); load([]); setProviderStatus('') }} />}
+        </div>
+        <Field key={kind} name="name" label="Connection name" required value={p?.name || kind} />
+      </div>
+      {isCustom && !alias && <div className={!p && c.config.endpoints.length ? 'grid two' : ''}>
+        <Field name="baseUrl" label="Base URL" type="url" maxLength={2048} value={p?.baseUrl} placeholder="https://provider.example/v1" required={Boolean(p || !c.config.endpoints.length)} />
+        {!p && c.config.endpoints.length > 0 && <Select name="endpoint" label="Host endpoint" options={c.config.endpoints} empty="Use Base URL" />}
+      </div>}
       {isCustom && alias && <small>Host endpoint · {alias}</small>}
       <div className="stack" key={kind}>
-        <Field name="name" label="Connection name" required value={p?.name || kind} />
         <Field label={p?.hasKey ? 'API key · leave blank to keep' : 'API key'} name="key" type="password" autoComplete="new-password" required={!p && !['Custom', 'Ollama'].includes(kind)} />
         <Field name="model" label="Default model ID" value={p?.model || defaults[kind]} required maxLength={120} list="models" />
         <datalist id="models">{models.map(x => <option key={x}>{x}</option>)}</datalist>
         {(p || isCustom) && <div className="row wrap">
           <button type="button" disabled={checkingProvider} onClick={e => probe(e.currentTarget.form!)}>{isCustom ? 'Discover models' : 'Load model list'}</button>
           {isCustom && <button type="button" disabled={checkingProvider} onClick={e => probe(e.currentTarget.form!, true)}>Test connection</button>}
+          {isCustom && <small>Tests send a short prompt to the model.</small>}
         </div>}
         {providerStatus && <small role="status">{providerStatus}</small>}
       </div>

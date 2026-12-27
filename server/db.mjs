@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { connectStore } from './store.mjs'
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { randomBytes, createHash, createCipheriv, createDecipheriv, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -6,27 +6,11 @@ import { EventEmitter } from 'node:events'
 
 export const dir = process.env.DATA_DIR || 'data'
 mkdirSync(dir, { recursive: true, mode: 0o700 })
-export const db = new DatabaseSync(dir + '/nexora.sqlite')
-db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
-export const get = (sql, ...v) => db.prepare(sql).get(...v)
-export const all = (sql, ...v) => db.prepare(sql).all(...v)
-export const run = (sql, ...v) => db.prepare(sql).run(...v)
-export function tx(fn) {
-  db.exec('BEGIN IMMEDIATE')
-  try { const result = fn(); db.exec('COMMIT'); return result }
-  catch (e) { db.exec('ROLLBACK'); throw e }
-}
-const migrations = new URL('../migrations/', import.meta.url)
-for (const name of readdirSync(migrations).sort()) {
-  const n = parseInt(name)
-  if (n > get('PRAGMA user_version').user_version) tx(() => {
-    db.exec(readFileSync(new URL(name, migrations), 'utf8'))
-    db.exec('PRAGMA user_version=' + n)
-  })
-}
+export const { get, all, run, tx, remote } = await connectStore(dir)
 const keyFile = dir + '/master.key'
+if (remote && !process.env.MASTER_KEY) throw Error('Set MASTER_KEY for PostgreSQL')
 if (!process.env.MASTER_KEY && !existsSync(keyFile)) {
-  if (get('SELECT 1 FROM vault LIMIT 1')) throw Error('Restore master.key before starting')
+  if (await get('SELECT 1 FROM vault LIMIT 1')) throw Error('Restore master.key before starting')
   writeFileSync(keyFile, randomBytes(32).toString('base64'), { mode: 0o600, flag: 'wx' })
 }
 const key = Buffer.from(process.env.MASTER_KEY || readFileSync(keyFile, 'utf8'), 'base64')
@@ -42,10 +26,10 @@ export function saveSecret(company, provider, value) {
   const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv)
   cipher.setAAD(Buffer.from(company + provider))
   const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
-  run('INSERT OR REPLACE INTO vault VALUES(?,?,?)', company, provider, Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64'))
+  return run('INSERT INTO vault VALUES(?,?,?) ON CONFLICT(company,id) DO UPDATE SET ciphertext=excluded.ciphertext', company, provider, Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64'))
 }
-export function secret(company, provider) {
-  const row = get('SELECT ciphertext FROM vault WHERE company=? AND id=?', company, provider)
+export async function secret(company, provider) {
+  const row = await get('SELECT ciphertext FROM vault WHERE company=? AND id=?', company, provider)
   if (!row) return ''
   const b = Buffer.from(row.ciphertext, 'base64'), c = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12))
   c.setAAD(Buffer.from(company + provider))
@@ -54,7 +38,7 @@ export function secret(company, provider) {
 }
 let hashing = 0
 export async function password(text, stored) {
-  if (hashing >= 3) fail('Sign-in busy. Try again shortly.', 429)
+  if (hashing >= (process.env.RENDER ? 1 : 3)) fail('Sign-in busy. Try again shortly.', 429)
   hashing++
   try {
     const [salt, expected] = stored?.split('.') || [randomBytes(16).toString('hex')]
@@ -62,20 +46,20 @@ export async function password(text, stored) {
     return stored ? timingSafeEqual(hash, Buffer.from(expected, 'hex')) : salt + '.' + hash.toString('hex')
   } finally { hashing-- }
 }
-export const read = cid => JSON.parse(get('SELECT state FROM companies WHERE id=?', cid)?.state ?? fail('Company unavailable', 404))
+export const read = async (cid, lock = false) => JSON.parse((await get('SELECT state FROM companies WHERE id=?' + (remote && lock ? ' FOR UPDATE' : ''), cid))?.state ?? fail('Company unavailable', 404))
 export const audit = (c, actor, event, detail = '') => run('INSERT INTO audit(company,actor,event,detail,time) VALUES(?,?,?,?,?)', c.id, actor, event, String(detail).slice(0, 250), Date.now())
-export function mutate(cid, fn) {
-  const result = tx(() => {
-    const c = read(cid), r = fn(c)
+export async function mutate(cid, fn) {
+  const result = await tx(async () => {
+    const c = await read(cid, true), r = await fn(c)
     c.revision++
     const pending = c.jobs.some(j => j.status === 'Queued') || c.rooms.some(r => r.kind === 'meeting' && r.scheduled && !r.started && !r.ended)
-    run('UPDATE companies SET state=?,pending=? WHERE id=?', JSON.stringify(c), Number(!c.paused && pending), cid)
+    await run('UPDATE companies SET state=?,pending=? WHERE id=?', JSON.stringify(c), Number(!c.paused && pending), cid)
     return r
   })
   events.emit(cid, 'sync', {})
   return result
 }
-export function create(user, name) {
+export async function create(user, name) {
   const c = {
     id: id(),
     revision: 1,
@@ -102,10 +86,10 @@ export function create(user, name) {
     recordings: []
   }
   c.rooms.push(item({ kind: 'channel', name: 'General', members: [], dept: '', project: '', muted: [] }))
-  tx(() => {
-    run('INSERT INTO companies(id,state,pending) VALUES(?,?,0)', c.id, JSON.stringify(c));
-    run('INSERT INTO members VALUES(?,?,?)', c.id, user.id, 'owner');
-    audit(c, user.name, 'Company created', name)
+  await tx(async () => {
+    await run('INSERT INTO companies(id,state,pending) VALUES(?,?,0)', c.id, JSON.stringify(c));
+    await run('INSERT INTO members(company,"user",role) VALUES(?,?,?)', c.id, user.id, 'owner');
+    await audit(c, user.name, 'Company created', name)
   })
   return c.id
 }

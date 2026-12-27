@@ -28,13 +28,13 @@ export function inspect(html) {
   ]
   return { tests, pass: failures.length === 0 }
 }
-export function putFile(c, data, content, expires = null) {
+export async function putFile(c, data, content, expires = null) {
   const f = { ...data, id: id(), time: Date.now(), size: Buffer.byteLength(content) }
-  run('INSERT INTO blobs VALUES(?,?,?,?)', f.id, c.id, Buffer.from(content), expires)
+  await run('INSERT INTO blobs VALUES(?,?,?,?)', f.id, c.id, Buffer.from(content), expires)
   return f
 }
-export const bytes = (cid, fid) => get('SELECT content FROM blobs WHERE company=? AND id=? AND (expires IS NULL OR expires>?)', cid, fid, Date.now())?.content ?? fail('File unavailable', 404)
-export const body = (cid, fid) => Buffer.from(bytes(cid, fid)).toString()
+export const bytes = async (cid, fid) => (await get('SELECT content FROM blobs WHERE company=? AND id=? AND (expires IS NULL OR expires>?)', cid, fid, Date.now()))?.content ?? fail('File unavailable', 404)
+export const body = async (cid, fid) => Buffer.from(await bytes(cid, fid)).toString()
 export const registry = JSON.parse(process.env.TOOLS_JSON || '{}')
 export const enabled = process.env.RUNNER === 'docker'
 export const catalog = () => Object.entries(registry).map(([name, t]) => ({ name, permission: t.type === 'search' ? 'research' : 'integration', description: t.description }))

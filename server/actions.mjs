@@ -8,7 +8,7 @@ import { queueTask, validAssignment, enqueue, turns, cancel } from './worker.mjs
 import * as schema from '../shared/schema.mjs'
 
 const fields = ['company', 'provider', 'team', 'agent', 'room', 'project', 'task', 'note']
-export function action(c, user, role, { op, id, data }) {
+export async function action(c, user, role, { op, id, data }) {
   const owner = role === 'owner'
   if (role === 'viewer' || !owner && ['company', 'member', 'provider', 'disconnect', 'approveTool', 'removeMember', 'control'].includes(op)) fail('Owner permission required', 403)
   const log = (event, detail) => audit(c, user.name, event, detail)
@@ -20,7 +20,7 @@ export function action(c, user, role, { op, id, data }) {
     const old = id ? find(list, id) : null
     if (op === 'company') {
       if (c.agents.some(a => !v.departments.includes(a.dept)) || c.rooms.some(r => r.dept && !v.departments.includes(r.dept)) || c.notes.some(n => n.scope === 'department' && !v.departments.includes(n.target))) fail('Department still in use')
-      Object.assign(c, v); log('Settings updated', v.name); return
+      Object.assign(c, v); await log('Settings updated', v.name); return
     }
     if (v.members) checkMembers(v)
     if (op === 'agent') {
@@ -45,7 +45,7 @@ export function action(c, user, role, { op, id, data }) {
       if (old?.hasKey && v.baseUrl !== (old.baseUrl || '') && !v.key) fail('Enter an API key for the new Base URL')
       if (!v.key && !old?.hasKey && !['Ollama', 'Custom'].includes(v.kind)) fail('API key required')
       v.hasKey = Boolean(v.key || old?.hasKey)
-      if (old && c.jobs.some(j => j.status === 'Running' && find(c.agents, j.agent).provider === id)) fail('Provider busy')
+      if (old && c.jobs.some(j => j.status === 'Running' && (j.providerId || find(c.agents, j.agent).provider) === id)) fail('Provider busy')
     }
     if (op === 'project' && old) {
       if (c.tasks.some(t => t.project === id && !v.members.includes(t.agent)) || c.rooms.some(r => r.project === id && r.members.some(i => !v.members.includes(i)))) fail('Keep existing task and meeting members')
@@ -76,31 +76,32 @@ export function action(c, user, role, { op, id, data }) {
       if (['agent', 'project'].includes(v.scope)) find(c[v.scope + 's'], v.target)
     }
     const obj = old || item()
-    if (op === 'provider') { if (v.key) saveSecret(c.id, obj.id, v.key); delete v.key }
+    if (op === 'provider') { if (v.key) await saveSecret(c.id, obj.id, v.key); delete v.key }
     Object.assign(obj, v)
     if (!old) list.push(obj)
-    if (op === 'note') index(c, obj)
-    log(op + ' ' + (old ? 'updated' : 'created'), v.name)
+    if (op === 'note') await index(c, obj)
+    await log(op + ' ' + (old ? 'updated' : 'created'), v.name)
     return obj.id
   }
   switch (op) {
     case 'member': case 'removeMember': {
-      const u = get('SELECT id FROM users WHERE email=?', z.email().toLowerCase().parse(data.email))
+      const u = await get('SELECT id FROM users WHERE email=?', z.email().toLowerCase().parse(data.email))
       if (!u || u.id === user.id) fail('Select another registered account')
-      if (op === 'member') run('INSERT OR REPLACE INTO members VALUES(?,?,?)', c.id, u.id, z.enum(['viewer', 'operator']).parse(data.role))
-      else run('DELETE FROM members WHERE company=? AND user=?', c.id, u.id)
-      log(op, data.email); break
+      if (op === 'member') await run('INSERT INTO members(company,"user",role) VALUES(?,?,?) ON CONFLICT(company,"user") DO UPDATE SET role=excluded.role', c.id, u.id, z.enum(['viewer', 'operator']).parse(data.role))
+      else await run('DELETE FROM members WHERE company=? AND "user"=?', c.id, u.id)
+      await log(op, data.email); break
     }
     case 'disconnect':
+      if (c.jobs.some(j => j.status === 'Running' && j.providerId === id)) fail('Provider busy')
       if (c.agents.some(a => a.provider === id)) fail('Reassign employees first')
-      log('Disconnected', lookup('providers').name)
-      c.providers = c.providers.filter(p => p.id !== id); run('DELETE FROM vault WHERE company=? AND id=?', c.id, id); break
+      await log('Disconnected', lookup('providers').name)
+      c.providers = c.providers.filter(p => p.id !== id); await run('DELETE FROM vault WHERE company=? AND id=?', c.id, id); break
     case 'deleteNote':
-      log('Memory deleted', lookup('notes').name); c.notes = c.notes.filter(n => n.id !== id)
-      run('DELETE FROM vectors WHERE company=? AND id=?', c.id, id); break
+      await log('Memory deleted', lookup('notes').name); c.notes = c.notes.filter(n => n.id !== id)
+      await run('DELETE FROM vectors WHERE company=? AND id=?', c.id, id); break
     case 'deleteRecording':
       lookup('recordings'); c.recordings = c.recordings.filter(r => r.id !== id)
-      run('DELETE FROM blobs WHERE company=? AND id=?', c.id, id); log('Recording deleted'); break
+      await run('DELETE FROM blobs WHERE company=? AND id=?', c.id, id); await log('Recording deleted'); break
     case 'control': {
       const mode = z.enum(['pause', 'resume', 'stop']).parse(data)
       c.paused = mode !== 'resume'
@@ -109,7 +110,7 @@ export function action(c, user, role, { op, id, data }) {
         for (const r of c.requests.filter(r => r.status === 'Pending')) { r.status = 'Stopped'; find(c.tasks, r.task).status = 'Stopped' }
         for (const r of c.rooms.filter(r => r.kind === 'meeting' && !r.started)) r.ended = Date.now()
       }
-      log('Company ' + mode); break
+      await log('Company ' + mode); break
     }
     case 'run': case 'revise': case 'approve': {
       const t = lookup('tasks')
@@ -123,12 +124,12 @@ export function action(c, user, role, { op, id, data }) {
         if (t.status !== 'Backlog') t.scheduled = 0
         queueTask(c, t, true)
       }
-      log(op, t.name); break
+      await log(op, t.name); break
     }
     case 'decision': {
       const j = lookup('jobs')
       if (j.status !== 'Approval') fail('Already handled')
-      j.status = data === true ? 'Queued' : 'Stopped'; find(c.tasks, j.task).status = j.status; log('Run ' + j.status); break
+      j.status = data === true ? 'Queued' : 'Stopped'; find(c.tasks, j.task).status = j.status; await log('Run ' + j.status); break
     }
     case 'approveTool': {
       const r = lookup('requests')
@@ -137,20 +138,20 @@ export function action(c, user, role, { op, id, data }) {
         validateTool(find(c.agents, r.agent), r)
         enqueue(c, { agent: r.agent, task: r.task, kind: 'tool', request: r.id }, true); r.status = 'Approved'
       } else { r.status = 'Rejected'; find(c.tasks, r.task).status = 'Stopped' }
-      log('Tool ' + r.status, r.tool); break
+      await log('Tool ' + r.status, r.tool); break
     }
     case 'final': {
       const p = lookup('projects'), f = latest(c, id), tasks = c.tasks.filter(t => t.project === id)
       if (!tasks.length || tasks.some(t => t.status !== 'Done')) fail('Complete all tasks and reviews first')
       if (f && (!f.checks.pass || !tasks.some(t => t.kind === 'QA' && t.file === f.id && t.checks?.pass))) fail('Pass QA on the latest version first')
       if ((f?.id || 'complete') !== data) fail('Refresh before approving')
-      p.approved = data; log('Final approval', p.name + ' · ' + data); break
+      p.approved = data; await log('Final approval', p.name + ' · ' + data); break
     }
     case 'file': {
       const p = lookup('projects'), html = z.string().min(1).max(400000).parse(data)
-      const f = putFile(c, { name: 'index.html', artifact: true, project: id, text: true }, html)
+      const f = await putFile(c, { name: 'index.html', artifact: true, project: id, text: true }, html)
       f.checks = inspect(html); c.files.push(f); p.approved = ''
-      log('Website version saved', p.name); return f.id
+      await log('Website version saved', p.name); return f.id
     }
     case 'assignChat': case 'message': {
       const m = schema.message.parse(data), r = find(c.rooms, m.room)
@@ -162,9 +163,9 @@ export function action(c, user, role, { op, id, data }) {
       const msg = item({ ...m, author: user.name, user: user.id }); c.messages.push(msg)
       if (op === 'assignChat') {
         if (m.targets.length !== 1 || m.file) fail('Send a text request to one manager')
-        assignMessage(c, r, msg, m.targets[0], data.assign, log)
+        await assignMessage(c, r, msg, m.targets[0], data.assign, log)
       } else if (m.targets.length) turns(c, r, m.targets, m.thread)
-      log('Message sent', r.name); return msg.id
+      await log('Message sent', r.name); return msg.id
     }
     case 'meeting': {
       const r = lookup('rooms')
@@ -180,7 +181,7 @@ export function action(c, user, role, { op, id, data }) {
         const a = r.members.map(i => find(c.agents, i)).filter(a => a.active && !r.muted.includes(a.id)).sort((a, b) => Number(b.tools.includes('delegate')) - Number(a.tools.includes('delegate')))[0]
         if (a && c.messages.some(m => m.room === id)) enqueue(c, { agent: a.id, room: id, kind: 'summary' }, true)
       }
-      log('Meeting ' + mode, r.name); break
+      await log('Meeting ' + mode, r.name); break
     }
     case 'planMessage': {
       const msg = lookup('messages'), r = find(c.rooms, msg.room)
@@ -204,27 +205,27 @@ export function action(c, user, role, { op, id, data }) {
       if (!c.messages.some(m => m.room === id && m.text.trim())) fail('Discuss the work before delegating')
       if (p.members.some(i => !r.members.includes(i)) && data.share !== true) fail('Confirm transcript sharing with project members')
       r.project = p.id
-      if (data.end === true && !r.ended) action(c, user, role, { op: 'meeting', id, data: { mode: 'end' } })
+      if (data.end === true && !r.ended) await action(c, user, role, { op: 'meeting', id, data: { mode: 'end' } })
       const discussion = c.messages.filter(m => m.room === id).map(m => m.author + ': ' + m.text)
-      r.plan = plan(c, p, a, r.name, [r.agenda, ...discussion].join('\n').slice(-12000), log)
+      r.plan = await plan(c, p, a, r.name, [r.agenda, ...discussion].join('\n').slice(-12000), log)
       return r.plan
     }
     default: fail('Unknown operation')
   }
 }
 
-function plan(c, p, a, title, description, log) {
+async function plan(c, p, a, title, description, log) {
   const t = item({
     name: ('Plan · ' + title).slice(0, 120), kind: 'Plan', description,
     agent: a.id, project: p.id, priority: 'High', due: p.due, after: [], parent: '', scheduled: 0
   })
   c.tasks.push(t)
   queueTask(c, t, true)
-  log('Planning requested', p.name)
+  await log('Planning requested', p.name)
   return t.id
 }
 
-function assignMessage(c, r, msg, agent, data, log) {
+async function assignMessage(c, r, msg, agent, data, log) {
   const { project } = z.object({ project: z.uuid(), share: z.literal(true) }).parse(data)
   if (r.kind === 'meeting' || !msg.text.trim()) fail('Select a chat message with instructions')
   if (r.project && r.project !== project) fail('Choose the linked project')
@@ -232,6 +233,7 @@ function assignMessage(c, r, msg, agent, data, log) {
   if (!a.active || !audience(c, r).includes(agent) || !a.tools.includes('delegate') || !p.members.includes(agent)) {
     fail('Choose an active manager in this chat and project')
   }
-  msg.plan = plan(c, p, a, r.name + ' · ' + msg.text.split('\n')[0], msg.text.slice(0, 12000), log)
+  msg.plan = await plan(c, p, a, r.name + ' · ' + msg.text.split('\n')[0], msg.text.slice(0, 12000), log)
   return msg.plan
 }
+

@@ -1,4 +1,4 @@
-import { speakers } from '../shared/speakers.mjs'
+import { speakers, spokenText } from '../shared/speakers.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
@@ -31,11 +31,12 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
       res.setHeader('Content-Type', 'application/json')
       return res.end(JSON.stringify({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] }))
     }
-    assert.equal(model, 'fixture')
+    const personal = sys.startsWith('You are a personal project manager')
+    assert.equal(model, personal ? 'nvidia/nemotron-3.5-super-vl:free' : 'fixture')
     const input = JSON.parse(messages[1].content)
-    seen.push(input)
-    const [manager, designer, dev, qa] = input.team
-    let text = 'Fixture turn ' + seen.length
+    if (!personal) seen.push(input)
+    const [manager, designer, dev, qa] = personal ? [] : input.team
+    let text = personal ? input.history.at(-1).text : 'Fixture turn ' + seen.length
     if (sys.includes('Decompose')) text = JSON.stringify({
       summary: 'Test plan', tasks: [
         { agent: designer.id, kind: 'Work', name: 'Design', description: 'Define text', after: [] },
@@ -159,6 +160,10 @@ test('BYOK transport fixture: permissions, meetings, delegation, versions, budge
     roster.push({ ...a, id: await cmd('agent', a) })
   }
   const members = roster.map(a => a.id)
+  await cmd('provider', { ...config, name: 'Personal', model: 'nvidia/nemotron-3.5-super-vl:free' })
+  const history = [{ role: 'user', text: 'Private manager question' }]
+  assert.deepEqual(await api('personal-chat', { history }), { answer: history[0].text })
+  assert(!JSON.stringify(await state()).includes(history[0].text))
   await cmd('agent', { ...roster[0], manager: members[1] }, members[0], 400)
   const project = await cmd('project', { name: 'Site', brief: 'Landing page', due: '', members })
   const room = await cmd('room', { kind: 'meeting', name: 'Kickoff', members, project, dept: '', agenda: 'Site', scheduled: 0 })
@@ -298,4 +303,9 @@ test('meeting replies stay targeted unless the user explicitly invites others', 
   people[1].muted = true
   assert.deepEqual(reply('@Manager Bot 1'), [])
   assert.equal(reply('@all updates?').length, 3)
+})
+
+test('speech drops Markdown while preserving names and punctuation', () => {
+  assert.equal(spokenText('## **Update**\n- Created **Custom**.\n- Assigned **UI Bot 1**.'), 'Update. Created Custom. Assigned UI Bot 1.')
+  assert.equal(spokenText('Read [the brief](https://example.com) for **details**.'), 'Read the brief for details.')
 })

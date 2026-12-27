@@ -7,14 +7,14 @@ async function embed(input, signal) {
   const r = await checked(process.env.EMBED_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model: process.env.EMBED_MODEL || 'nomic-embed-text', input }) })
   return JSON.parse(await bounded(r)).embeddings
 }
-export function index(c, n) {
-  run('DELETE FROM vectors WHERE company=? AND id=?', c.id, n.id)
+export async function index(c, n) {
+  await run('DELETE FROM vectors WHERE company=? AND id=?', c.id, n.id)
   const chunks = n.body.match(/[\s\S]{1,1300}/g) || []
-  for (const [i, chunk] of chunks.entries()) run('INSERT INTO vectors VALUES(?,?,?,?,NULL)', c.id, n.id, i, chunk)
+  for (const [i, chunk] of chunks.entries()) await run('INSERT INTO vectors VALUES(?,?,?,?,NULL)', c.id, n.id, i, chunk)
   if (semantic) void (async () => {
     for (let i = 0; i < chunks.length; i += 12) {
       const vec = await embed(chunks.slice(i, i + 12), AbortSignal.timeout(30000))
-      vec.forEach((v, j) => run('UPDATE vectors SET embedding=? WHERE company=? AND id=? AND chunk=? AND content=?', JSON.stringify(v), c.id, n.id, i + j, chunks[i + j]))
+      await Promise.all(vec.map((v, j) => run('UPDATE vectors SET embedding=? WHERE company=? AND id=? AND chunk=? AND content=?', JSON.stringify(v), c.id, n.id, i + j, chunks[i + j])))
     }
   })().catch(() => console.warn('Embedding unavailable. Using lexical index.'))
 }
@@ -26,7 +26,7 @@ export async function retrieve(c, query, filter, signal) {
   const q = words(query)
   let vector
   if (semantic) try { [vector] = await embed([query.slice(0, 1500)], AbortSignal.any([signal, AbortSignal.timeout(5000)])) } catch { }
-  return all('SELECT * FROM vectors WHERE company=?', c.id).filter(x => allowed.has(x.id)).map(x => {
+  return (await all('SELECT * FROM vectors WHERE company=?', c.id)).filter(x => allowed.has(x.id)).map(x => {
     let score = 0
     for (const w of words(allowed.get(x.id) + ' ' + x.content)) if (q.has(w)) score++
     if (vector && x.embedding) {
@@ -44,11 +44,11 @@ export async function prompt(c, j, a, signal) {
   const project = c.projects.find(p => p.id === (task?.project || room?.project))
   const people = room ? audience(c, room) : project.members
   const team = people.map(i => find(c.agents, i)).map(x => ({ id: x.id, name: x.name, role: x.role, skills: x.skills.slice(0, 300), reportsTo: x.manager, tools: x.tools }))
-  const history = room ? c.messages.filter(m => m.room === room.id && (!j.thread || m.thread === j.thread || m.id === j.thread)).slice(j.kind === 'summary' ? -60 : -12).map(m => ({
+  const history = room ? await Promise.all(c.messages.filter(m => m.room === room.id && (!j.thread || m.thread === j.thread || m.id === j.thread)).slice(j.kind === 'summary' ? -60 : -12).map(async m => ({
     from: m.author,
     assignment: m.plan ? { planStatus: find(c.tasks, m.plan).status, tasksCreated: c.tasks.filter(t => t.parent === m.plan).length } : undefined,
-    text: truncate(m.text, 1000), attachment: m.file && c.files.some(f => f.id === m.file && f.room === room.id && f.text) ? body(c.id, m.file).slice(0, 3000) : undefined
-  })) : undefined
+    text: truncate(m.text, 1000), attachment: m.file && c.files.some(f => f.id === m.file && f.room === room.id && f.text) ? (await body(c.id, m.file)).slice(0, 3000) : undefined
+  }))) : undefined
   const query = [task?.name, task?.description, room?.agenda, history?.at(-1)?.text].filter(Boolean).join(' ')
   const notes = await retrieve(c, query, n => n.scope === 'company' || (n.scope === 'project' && project && n.target === project.id) ||
     (n.scope === 'agent' && n.target === a.id && (!n.project || n.project === project?.id) && (!room ? people.length === 1 : room.kind === 'direct')) ||
@@ -58,7 +58,7 @@ export async function prompt(c, j, a, signal) {
   const context = {
     company: c.name, objectives: truncate(c.objectives, 1500), team, project: project && { name: project.name, brief: truncate(project.brief, 5000) }, notes, prior,
     agenda: room?.agenda, history, task: task && { name: task.name, brief: task.description, revision: task.feedback },
-    website: file && editsSite(task, a) ? body(c.id, file.id) : file && task?.kind === 'QA' ? truncate(body(c.id, file.id), 30000) : undefined,
+    website: file && editsSite(task, a) ? await body(c.id, file.id) : file && task?.kind === 'QA' ? truncate(await body(c.id, file.id), 30000) : undefined,
     actualChecks: j.checks, toolOutput: j.output
   }
   const instructions = {

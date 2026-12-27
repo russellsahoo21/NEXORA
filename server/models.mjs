@@ -32,7 +32,7 @@ function auth(kind, key) {
 async function upstream(cid, p, path, options, key) {
   const send = p.kind === 'Custom' && p.baseUrl ? publicRequest : checked
   try {
-    return await send(endpoint(p) + path, { ...options, headers: { ...auth(p.kind, key ?? secret(cid, p.id)), ...options.headers } })
+    return await send(endpoint(p) + path, { ...options, headers: { ...auth(p.kind, key ?? await secret(cid, p.id)), ...options.headers } })
   } catch (error) {
     if (error.status || options.signal.aborted) throw error
     fail('Could not connect to the provider. Check Base URL and TLS.', 502)

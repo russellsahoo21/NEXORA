@@ -49,6 +49,10 @@ export const initials = (s: string) => s.split(' ').slice(0, 2).map(t => t[0]).j
 export const url = (path: string, cid: string) => '/api/' + path + '?company=' + cid
 export async function api(path: string, data?: any) {
   const res = await fetch(path, data === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Nexora': '1' }, body: JSON.stringify(data) })
+  if (!res.headers.get('Content-Type')?.includes('application/json')) {
+    if (res.status === 404) throw Error('NEXORA API route is unavailable. Check the deployment configuration.')
+    throw Error('NEXORA server is unavailable. Retry in a moment.')
+  }
   const json = await res.json()
   if (!res.ok) throw Error(json.error)
   return json

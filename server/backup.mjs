@@ -1,5 +1,6 @@
 import { DatabaseSync, backup } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
+if (process.env.DATABASE_URL) throw Error('Use a PostgreSQL backup for DATABASE_URL deployments.')
 const dir = process.env.DATA_DIR || 'data'
 const destination = process.env.BACKUP_DIR || 'backups'
 mkdirSync(destination, { mode: 0o700, recursive: true })
